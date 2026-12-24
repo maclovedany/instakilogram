@@ -13,6 +13,7 @@ const POST = `id, category, body, is_pinned, created_at, edited_at,
   likes(count), mine:likes(user_id), comments(count)`
 
 const MESSAGES: [RegExp, string][] = [
+  [/schema cache/i, 'DB가 아직 준비되지 않았습니다. Supabase SQL Editor에서 schema.sql을 실행해주세요.'],
   [/invalid login credentials/i, '이메일 또는 비밀번호가 맞지 않습니다.'],
   [/already registered|already exists/i, '이미 가입된 이메일입니다.'],
   [/email not confirmed/i, '메일함에서 가입 확인을 먼저 완료해주세요.'],
@@ -144,7 +145,8 @@ export function createSupabaseApi(url: string, key: string): Api {
 
     async feed(f: FeedFilter, before) {
       const me = await uid()
-      const { data, error } = await sb
+      // RPC 결과에는 첨부·좋아요·댓글 조건을 함께 걸 수 없어서, 글 번호만 받은 뒤 posts에서 읽습니다.
+      const found = await sb
         .rpc('feed', {
           p_category: f.category ?? null,
           p_query: f.query || null,
@@ -154,7 +156,14 @@ export function createSupabaseApi(url: string, key: string): Api {
           p_before_id: before?.id ?? null,
           p_limit: PAGE_SIZE,
         })
+        .select('id')
+      if (found.error) fail(found.error)
+      const ids = (found.data as { id: string }[]).map((p) => p.id)
+      if (!ids.length) return []
+      const { data, error } = await sb
+        .from('posts')
         .select(POST)
+        .in('id', ids)
         .eq('mine.user_id', me)
         .eq('comments.is_deleted', false)
         .order('created_at', { ascending: false })
